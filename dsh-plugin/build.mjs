@@ -9,8 +9,8 @@
  * `npm publish`). The service copies come from the sibling `service/` source.
  */
 import { readFileSync, writeFileSync, mkdirSync, copyFileSync, chmodSync } from 'node:fs'
-import { readFile } from 'node:fs/promises'
-import { dirname, resolve, join } from 'node:path'
+import { bundleFrontend } from '../build/bundle-frontend.mjs'
+import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const here = dirname(fileURLToPath(import.meta.url))
@@ -107,22 +107,6 @@ copyFileSync(resolve(projectRoot, 'service/server/workbench.py'), resolve(here, 
 chmodSync(resolve(here, 'scripts/workbench.py'), 0o755)
 
 // ── 3) bundle the frontend ──────────────────────────────────────────────────
-async function bundleFrontend(frontendRoot) {
-  const [template, css, js] = await Promise.all([
-    readFile(join(frontendRoot, 'index.html'), 'utf8'),
-    readFile(join(frontendRoot, 'workbench.css'), 'utf8'),
-    readFile(join(frontendRoot, 'workbench.js'), 'utf8'),
-  ])
-  const shell = template
-    .replace('<link rel="stylesheet" href="/workbench.css">', '<!-- WORKBENCH_CSS_BUNDLE -->')
-    .replace('<script type="module" src="/workbench.js"></script>', '<!-- WORKBENCH_JS_BUNDLE -->')
-  const markers = ['WORKBENCH_CSS_BUNDLE', 'WORKBENCH_JS_BUNDLE']
-  if (!markers.every((m) => shell.includes(`<!-- ${m} -->`))) throw new Error('Frontend template is missing a bundle marker')
-  return shell
-    .replace('<!-- WORKBENCH_CSS_BUNDLE -->', () => `<style data-bundle="workbench">\n${css}\n</style>`)
-    .replace('<!-- WORKBENCH_JS_BUNDLE -->', () => `<script type="module" data-bundle="workbench">\n${js.replaceAll(/<\/script/gi, '<\\/script')}\n</script>`)
-}
-
 const html = await bundleFrontend(resolve(projectRoot, 'service/public'))
 mkdirSync(resolve(here, 'assets'), { recursive: true })
 writeFileSync(resolve(here, 'assets/workbench.html'), html)

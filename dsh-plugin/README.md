@@ -1,6 +1,6 @@
 # HTML Workbench DSH Plugin
 
-在 DeepSeek Harness（DSH）的右侧栏预览并可视化编辑 agent 生成的 HTML 文件。它复用（或拉起）HTML Workbench 的本地 Python 服务，把 GrapesJS 编辑器内嵌到页面 iframe 里，直接改文案/样式/图片、切 Preview 验证交互、Save 写回磁盘。
+在 DeepSeek Harness（DSH）的右侧栏预览并可视化编辑 agent 生成的 HTML 文件。它复用（或拉起）HTML Workbench 的本地 Python 服务，把 工作台编辑器内嵌到页面 iframe 里，直接改文案/样式/图片、切 Preview 验证交互、Save 写回磁盘。
 
 插件通过 DSH 的 `shell` 服务启动本地编辑器。npm 安装时使用包内的 `scripts/workbench.py`；动态加载时需显式配置 Python 脚本路径。
 
@@ -8,7 +8,7 @@
 
 - 安装插件前先装好 DSH 和 pnpm，并使用该 DSH 版本要求的 Node.js。可用 `dsh --version`、`node --version` 和 `pnpm --version` 检查。
 - 运行编辑服务需要 Python 3.9 或更高版本。插件从运行 DSH 的环境查找 `python3` 或 `python`，Windows 还会尝试 `py` 启动器。服务使用 Python 标准库，无需用 pip 安装依赖。
-- 如果本机没有通过校验的 GrapesJS 缓存，首次启动需要联网下载，并将文件写入本地缓存。之后可以离线使用已缓存的版本。
+- 随附的编辑器可以在首次启动时离线使用。
 
 打开 DSH Web 页面时，如果插件找不到可用的 Python、发现 Python 版本太低，或启动时确认编辑器资源缺失，页面会显示原因和处理方法。Python 安装或升级完成后，请在新终端确认 `python3 --version` 或 `python --version`，然后重启 DSH。
 
@@ -59,7 +59,7 @@ dsh-plugin/
 ```sh
 node dsh-plugin/build.mjs
 npm pack ./dsh-plugin
-dsh plugin --profile web add -w ./vibe-x-dsh-html-workbench-0.3.2.tgz
+dsh plugin --profile web add -w ./vibe-x-dsh-html-workbench-0.4.0.tgz
 ```
 
 `-w` 由 pnpm 处理，允许将依赖添加到 Web profile 的 workspace 根目录。装完后重启 `dsh web`，并在右侧栏的「新标签页」中打开 **HTML Workbench**。
@@ -71,7 +71,7 @@ dsh plugin --profile web add -w ./vibe-x-dsh-html-workbench-0.3.2.tgz
 
 ## 运行时目录与多系统支持
 
-服务日志与 GrapesJS 缓存写在 `<工作区>/.html-workbench/`（常量 `RUNTIME_DIR_NAME`，Host 与 `workbench.py` 必须一致）。
+服务日志与旧版编辑器的可选 GrapesJS 缓存写在 `<工作区>/.html-workbench/`（常量 `RUNTIME_DIR_NAME`，Host 与 `workbench.py` 必须一致）。
 
 Windows、Linux 和 macOS 的用户目录、临时目录和沙箱权限可能不同。尤其在 Windows 沙箱中，宿主可以创建的目录，Python 子进程仍可能收到拒绝写入的错误。服务会在自身进程内探测路径，并报告实际使用的位置。
 

@@ -67,6 +67,7 @@ body[data-hwb-dragging] { user-select: none; cursor: col-resize; }
 }
 
 /* ── Chrome: identity row + toolbar row ───────────────────────────────────── */
+.hwb-chrome[hidden] { display: none; }
 .hwb-chrome { flex: none; display: flex; flex-direction: column; background: var(--dsw-alias-bg-layer-1); border-bottom: 1px solid var(--dsw-alias-border-l2); }
 .hwb-idrow { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 8px 0 14px; }
 .hwb-brand { display: flex; align-items: center; gap: 8px; min-width: 0; }
@@ -185,33 +186,6 @@ body[data-hwb-dragging] { user-select: none; cursor: col-resize; }
 .hwb-body { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; background: var(--dsw-alias-bg-base); }
 .hwb-frame { flex: 1 1 auto; min-height: 0; width: 100%; border: 0; background: #fff; }
 
-/* ── Visual selection chips (rendered INTO the host composer) ─────────────── */
-/* The workbench posts one selection at a time; each becomes a removable chip
-   above the chat input, mirroring how file attachments behave. The markdown
-   evidence is held in memory and only spliced into the message on send, so the
-   user never has to look at a wall of HTML while typing. */
-.hwb-chips {
-  display: flex; flex-wrap: wrap; gap: 6px;
-  margin: 0 14px 8px; padding: 0;
-}
-.hwb-chip {
-  display: inline-flex; align-items: center; gap: 6px; max-width: 260px;
-  padding: 3px 4px 3px 8px; border-radius: 8px;
-  border: 1px solid var(--dsw-alias-border-l2);
-  background: var(--dsw-alias-bg-layer-1);
-  color: var(--dsw-alias-label-primary);
-  font-size: 11.5px; line-height: 18px;
-}
-.hwb-chip > svg { flex: none; color: var(--dsw-alias-state-business-primary, #4d6bfe); }
-.hwb-chip-label { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--hwb-mono); }
-.hwb-chip-x {
-  flex: none; display: grid; place-items: center; width: 18px; height: 18px; padding: 0;
-  border: 0; border-radius: 5px; background: transparent;
-  color: var(--dsw-alias-label-tertiary); cursor: pointer;
-}
-.hwb-chip-x:hover { background: var(--dsw-alias-interactive-bg-hover); color: var(--dsw-alias-label-primary); }
-.hwb-chip-note { align-self: center; color: var(--dsw-alias-label-tertiary); font-size: 11px; }
-
 .hwb-center { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; padding: 24px; overflow-y: auto; text-align: center; }
 .hwb-blank { display: grid; place-items: center; width: 46px; height: 46px; border-radius: 14px; background: var(--dsw-alias-bg-layer-1); color: var(--dsw-alias-label-tertiary); }
 .hwb-blank-title { font-size: 13.5px; font-weight: 600; color: var(--dsw-alias-label-primary); }
@@ -302,7 +276,6 @@ header:has([data-slot="conversation.session.header.utilities"]) {
       error: null,
       pathInput: '',
       resolveState: 'idle',
-      context: null,
       diag: null,
       diagOpen: false,
       dependencyIssue: null,
@@ -500,215 +473,6 @@ header:has([data-slot="conversation.session.header.utilities"]) {
       invalid: '仅支持 .html / .htm 文件',
       checking: '检测中…',
     }
-
-    // ── Visual selection → composer chips ────────────────────────────────────
-    //
-    // The workbench posts one selection per click. Each becomes a removable chip
-    // above the chat input, and the bulky markdown evidence stays in memory
-    // until the user actually sends — so they compose against a short list of
-    // labels instead of a wall of HTML.
-    //
-    // Two deliberate choices:
-    //  1. Chips are plain DOM appended into the host's composer card, not a
-    //     React portal. The card is a flex column owned by the host's React
-    //     tree; React leaves DOM nodes it never created alone, but it may
-    //     `insertBefore` around them, so a MutationObserver re-asserts position.
-    //  2. The evidence is spliced in during the CAPTURE phase of send. React 18
-    //     dispatches discrete events synchronously, so writing the value through
-    //     the native setter + `input` event during capture means React state is
-    //     already updated by the time the host's own handler reads it.
-
-    const CHIP_HOST = '.hwb-chips'
-    const pendingSelections = []
-    let chipRow = null
-    let composerObserver = null
-
-    const findComposer = () => {
-      const nodes = document.querySelectorAll('textarea')
-      for (let i = 0; i < nodes.length; i += 1) {
-        const node = nodes[i]
-        // The panel's own inputs are inside `.hwb-panel`; never target those.
-        if (node.closest('.hwb-panel')) continue
-        const box = node.getBoundingClientRect()
-        if (box.width >= 120 && box.height > 0) return node
-      }
-      return null
-    }
-
-    // The card is the flex column holding the textarea and the tool row. Walking
-    // up from the textarea keeps this working if the host renames its classes.
-    const findComposerCard = (textarea) => {
-      let node = textarea && textarea.parentElement
-      let depth = 0
-      while (node && depth < 6) {
-        const style = window.getComputedStyle(node)
-        if (style.display === 'flex' && style.flexDirection === 'column' && node.querySelector('button')) return node
-        node = node.parentElement
-        depth += 1
-      }
-      return textarea ? textarea.parentElement : null
-    }
-
-    const setComposerValue = (node, next) => {
-      const descriptor = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value')
-      const setter = descriptor && descriptor.set
-      if (setter) setter.call(node, next)
-      else node.value = next
-      node.dispatchEvent(new Event('input', { bubbles: true }))
-    }
-
-    const evidenceBlock = () => {
-      if (!pendingSelections.length) return ''
-      return pendingSelections.map((item) => item.markdown).join('\n')
-    }
-
-    const clearSelections = () => {
-      pendingSelections.length = 0
-      renderChips()
-    }
-
-    const removeSelection = (key) => {
-      const index = pendingSelections.findIndex((item) => item.key === key)
-      if (index >= 0) pendingSelections.splice(index, 1)
-      renderChips()
-    }
-
-    const chipIcon = '<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7.5v-3A1.5 1.5 0 0 1 4.5 3h3M16.5 3h3A1.5 1.5 0 0 1 21 4.5v3M21 16.5v3a1.5 1.5 0 0 1-1.5 1.5h-3M7.5 21h-3A1.5 1.5 0 0 1 3 19.5v-3"/></svg>'
-
-    const renderChips = () => {
-      const textarea = findComposer()
-      const card = findComposerCard(textarea)
-      if (!card) return
-      if (!pendingSelections.length) {
-        if (chipRow && chipRow.parentNode) chipRow.parentNode.removeChild(chipRow)
-        chipRow = null
-        return
-      }
-      if (!chipRow) {
-        chipRow = document.createElement('div')
-        chipRow.className = CHIP_HOST.slice(1)
-      }
-      chipRow.textContent = ''
-      pendingSelections.forEach((item) => {
-        const chip = document.createElement('span')
-        chip.className = 'hwb-chip'
-        chip.title = item.textHint ? item.label + ' — ' + item.textHint : item.label
-        chip.innerHTML = chipIcon
-        const label = document.createElement('span')
-        label.className = 'hwb-chip-label'
-        label.textContent = item.label
-        const close = document.createElement('button')
-        close.type = 'button'
-        close.className = 'hwb-chip-x'
-        close.setAttribute('aria-label', '移除 ' + item.label)
-        close.innerHTML = '<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>'
-        close.addEventListener('click', (event) => {
-          event.preventDefault()
-          event.stopPropagation()
-          removeSelection(item.key)
-        })
-        chip.appendChild(label)
-        chip.appendChild(close)
-        chipRow.appendChild(chip)
-      })
-      const note = document.createElement('span')
-      note.className = 'hwb-chip-note'
-      note.textContent = '发送时会自动附上选区源码'
-      chipRow.appendChild(note)
-
-      // Sit directly above the tool row (the last flex child), which puts the
-      // chips between the text input and the model/send controls.
-      const anchor = card.lastElementChild
-      if (chipRow.parentNode !== card || chipRow.nextElementSibling !== anchor) {
-        card.insertBefore(chipRow, anchor)
-      }
-      observeComposer(card)
-    }
-
-    const observeComposer = (card) => {
-      if (composerObserver) return
-      composerObserver = new MutationObserver(() => {
-        if (!pendingSelections.length) return
-        if (!chipRow || chipRow.parentNode !== card) renderChips()
-      })
-      composerObserver.observe(card, { childList: true })
-      ctx.effect(() => () => {
-        if (composerObserver) composerObserver.disconnect()
-        composerObserver = null
-      })
-    }
-
-    const receiveContext = (packet) => {
-      const key = packet.key || packet.label
-      const existing = pendingSelections.findIndex((item) => item.key === key)
-      const entry = {
-        key: key,
-        label: packet.label || 'element',
-        textHint: packet.textHint || '',
-        markdown: packet.markdown,
-        fileName: packet.fileName,
-      }
-      // Re-adding the same element refreshes its evidence rather than stacking a
-      // duplicate: the file may have changed since the first click.
-      if (existing >= 0) pendingSelections[existing] = entry
-      else pendingSelections.push(entry)
-      renderChips()
-      const textarea = findComposer()
-      if (textarea) textarea.focus()
-      store.set({ context: { count: pendingSelections.length, label: entry.label, at: Date.now() } })
-    }
-
-    // Splice the evidence in just before the host reads the composer, then drop
-    // the chips: the message now carries the context, so keeping them would
-    // silently re-attach the same source to the next turn.
-    const spliceEvidenceIntoMessage = () => {
-      if (!pendingSelections.length) return
-      const textarea = findComposer()
-      if (!textarea) return
-      const typed = (textarea.value || '').trim()
-      if (!typed) return
-      setComposerValue(textarea, evidenceBlock() + '\n' + typed)
-      clearSelections()
-    }
-
-    const bindSendInterception = () => {
-      const onClick = (event) => {
-        if (!pendingSelections.length) return
-        const target = event.target instanceof Element ? event.target : null
-        const button = target && target.closest('button')
-        if (!button || button.closest('.hwb-panel')) return
-        const label = button.getAttribute('aria-label') || ''
-        if (!/发送|send/i.test(label)) return
-        spliceEvidenceIntoMessage()
-      }
-      const onKeyDown = (event) => {
-        if (!pendingSelections.length) return
-        if (event.key !== 'Enter' || event.shiftKey || event.isComposing) return
-        const target = event.target
-        if (!(target instanceof HTMLTextAreaElement) || target.closest('.hwb-panel')) return
-        spliceEvidenceIntoMessage()
-      }
-      document.addEventListener('click', onClick, true)
-      document.addEventListener('keydown', onKeyDown, true)
-      ctx.effect(() => () => {
-        document.removeEventListener('click', onClick, true)
-        document.removeEventListener('keydown', onKeyDown, true)
-      })
-    }
-
-    bindSendInterception()
-
-    // The workbench runs in an iframe, so its selections arrive as messages
-    // whenever one is open — in either seat, and independently of which file the
-    // panel happens to be showing. Bound with the plugin, not with the panel.
-    const onWorkbenchMessage = (event) => {
-      const data = event.data
-      if (!data || data.type !== 'html-workbench:context') return
-      if (!data.markdown) return
-      receiveContext(data)
-    }
-    window.addEventListener('message', onWorkbenchMessage)
-    ctx.effect(() => () => window.removeEventListener('message', onWorkbenchMessage))
 
     const cancelPathCheck = (target) => {
       if (target.resolveTimer) clearTimeout(target.resolveTimer)
@@ -980,7 +744,7 @@ header:has([data-slot="conversation.session.header.utilities"]) {
     // into and the store says which seat is live, so a handed-over seat renders
     // nothing. Only the floating seat carries the resize handle and the close
     // button — the sidebar owns that tab's width and its closing.
-    const Panel = ({ placement, visible }) => {
+    const Panel = ({ placement, visible, inputActions, draft }) => {
       const overlay = placement === 'overlay'
       const layout = useStore()
       const [localStore] = React.useState(createStore)
@@ -994,6 +758,48 @@ header:has([data-slot="conversation.session.header.utilities"]) {
       const [focused, setFocused] = React.useState(false)
       const fieldRef = React.useRef(null)
       const inputRef = React.useRef(null)
+
+      const frameRef = React.useRef(null)
+      const [integrated, setIntegrated] = React.useState(false)
+      const [hostTools, setHostTools] = React.useState(false)
+      const closeHostTools = () => {
+        setHostTools(false)
+        setMenuOpen(false)
+        store.set({ diagOpen: false })
+        const frame = frameRef.current
+        if (frame) frame.contentWindow.postMessage({ type: 'html-workbench:return' }, new URL(frame.src).origin)
+      }
+      React.useEffect(() => {
+        const receive = (event) => {
+          const frame = frameRef.current
+          const port = event.ports?.[0]
+          if (!frame || event.source !== frame.contentWindow || event.origin !== new URL(frame.src).origin) return
+          if (!overlay && event.data?.type === 'html-workbench:host-ready') { setIntegrated(true); return }
+          if (!overlay && event.data?.type === 'html-workbench:open-host') {
+            setHostTools(true)
+            requestAnimationFrame(() => inputRef.current?.focus())
+            return
+          }
+          if (event.data?.type !== 'html-workbench:context' || !port) return
+          const text = event.data.markdown
+          let status = 'unavailable'
+          try {
+            if (visible !== false && typeof text === 'string' && text && inputActions?.captureInsertion && inputActions.insertText) {
+              if (draft?.includes(text)) status = 'present'
+              else {
+                // Collapse the insertion range so selected chat text is preserved.
+                const span = inputActions.captureInsertion()
+                if (inputActions.insertText('\n' + text + '\n', { ...span, start: span.end })) status = 'inserted'
+              }
+            }
+          } finally {
+            port.postMessage(status)
+            port.close()
+          }
+        }
+        window.addEventListener('message', receive)
+        return () => window.removeEventListener('message', receive)
+      }, [inputActions, draft, visible, overlay])
 
       React.useEffect(() => {
         if (!overlay) return undefined
@@ -1061,6 +867,15 @@ header:has([data-slot="conversation.session.header.utilities"]) {
           ? React.createElement('iframe', {
             key: 'frame-' + s.nonce,
             className: 'hwb-frame',
+            ref: frameRef,
+            onLoad: (event) => {
+              setIntegrated(false)
+              setHostTools(false)
+              if (!overlay) {
+                const frame = event.currentTarget
+                frame.contentWindow.postMessage({ type: 'html-workbench:host-controls' }, new URL(frame.src).origin)
+              }
+            },
             src: s.current.url,
             title: 'HTML Workbench — ' + basename(s.current.path),
           })
@@ -1123,7 +938,9 @@ header:has([data-slot="conversation.session.header.utilities"]) {
           })
           : null,
 
-        React.createElement('div', { className: 'hwb-chrome' },
+        React.createElement('div', { className: 'hwb-chrome', hidden: Boolean(s.current && integrated && !hostTools),
+          onKeyDown: (event) => { if (hostTools && event.key === 'Escape') closeHostTools() },
+        },
           React.createElement('div', { className: 'hwb-idrow' },
             React.createElement('button', {
               type: 'button',
@@ -1160,6 +977,9 @@ header:has([data-slot="conversation.session.header.utilities"]) {
                 'aria-label': '在浏览器标签页中打开', disabled: !(s.current && s.current.url),
                 onClick: () => { if (s.current && s.current.url) window.open(s.current.url, '_blank', 'noopener') },
               }, I_EXTERNAL),
+              hostTools ? React.createElement('button', {
+                type: 'button', className: 'hwb-icon', title: '返回画布', 'aria-label': '返回画布', onClick: closeHostTools,
+              }, I_CLOSE) : null,
               // The tabbed panel is closed from the sidebar's own tab strip.
               overlay
                 ? React.createElement('button', {
@@ -1337,6 +1157,8 @@ header:has([data-slot="conversation.session.header.utilities"]) {
           key: JSON.stringify([props.sessionId, tab.id]),
           placement: 'sidebar',
           visible: tab.visible,
+          inputActions: props.inputActions,
+          draft: props.useInput?.((state) => state.draft),
         })
       })), 'html-workbench: native tab body')
       nativeCtx.effect(() => nativeCtx.sidebarRightTabs.register({

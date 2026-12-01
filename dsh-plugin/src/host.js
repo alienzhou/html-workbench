@@ -350,7 +350,7 @@ return {
         if (!result || result.exitCode !== 0) return { ok: false, result: result }
         try {
           const payload = JSON.parse(outputText(result.stdout) || '')
-          return payload && payload.ok === true ? { ok: true, payload: payload } : { ok: false, result: result }
+          return payload && payload.ok === true && payload.reusable !== false ? { ok: true, payload: payload } : { ok: false, result: result }
         } catch (e) {
           return { ok: false, result: result }
         }
@@ -435,7 +435,6 @@ return {
     const startOrReuseService = async () => {
       if (disposed) return null
       serviceEpoch += 1
-      if (serviceRunning) return health()
       const existing = await health()
       if (disposed) return null
       if (existing) {
@@ -454,7 +453,7 @@ return {
       if (disposed || !python) return null
       startupLogFile = undefined
       let proc = null
-      const command = python + ' ' + quoteArg(SCRIPT) + ' serve --port ' + PORT
+      const command = python + ' ' + quoteArg(SCRIPT) + ' serve --port ' + PORT + ' --replace-outdated'
         + ' --log-dir ' + quoteArg(LOG_DIR)
         + ' --vendor-cache ' + quoteArg(VENDOR_CACHE)
         + (EDITOR_ROOT ? ' --editor-root ' + quoteArg(EDITOR_ROOT) : '')

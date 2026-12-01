@@ -18,7 +18,7 @@ The workflow is simple: create a page with the tool you prefer, refine copy, ima
 
 HTML Workbench is also a first-class plugin for [DeepSeek Harness](https://github.com/deepseek-ai/DeepSeek-Harness) — the agent harness this tooling plugs into — published as [`@vibe-x/dsh-html-workbench`](./dsh-plugin/). DeepSeek Harness ships a built-in plugin system, and this plugin brings the visual editor straight into its web UI's right sidebar: no separate browser window and no manual `open` command.
 
-As the agent creates or edits `.html` files (through the `write` / `edit` tools), the panel tracks them automatically. Open one to edit copy, images, layout, and styles in the embedded GrapesJS editor, switch to **Preview** to test interactions, then **Save** to write the result back to the same source file.
+As the agent creates or edits `.html` files (through the `write` / `edit` tools), the panel tracks them automatically. Open one to edit copy, images, layout, and styles in the embedded editor, switch to **Preview** to test interactions, then **Save** to write the result back to the same source file.
 
 ### Install
 
@@ -122,4 +122,4 @@ npm run build
 npm test
 ```
 
-The build bundles the workbench frontend into one `workbench.html` and copies the dependency-free Python service and validator into the Skill. GrapesJS is downloaded at first service launch, hash-verified, and cached locally. The download sequence prefers npmmirror, then falls back to other public sources; later launches can reuse the local cache offline.
+The build bundles the workbench frontend into one `workbench.html` and copies the dependency-free Python service and validator into the Skill. The bundled editor starts offline, including on its first launch.

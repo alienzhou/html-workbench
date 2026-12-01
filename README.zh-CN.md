@@ -18,7 +18,7 @@
 
 HTML Workbench 同时也是 [DeepSeek Harness](https://github.com/deepseek-ai/DeepSeek-Harness)（这款工具所依托的 Agent 运行框架）的一等插件，以 [`@vibe-x/dsh-html-workbench`](./dsh-plugin/) 发布。DeepSeek Harness 内置插件系统，本插件把可视化编辑器直接嵌进它的 Web 界面右侧栏：无需另开浏览器窗口，也无需手动执行 `open` 命令。
 
-当 Agent 通过 `write` / `edit` 工具创建或修改 `.html` 文件时，面板会自动追踪这些文件。点开其中一个，即可在内嵌的 GrapesJS 编辑器里改文案、图片、布局和样式；切到**预览**验证交互，再点**保存**把结果写回同一个源文件。
+当 Agent 通过 `write` / `edit` 工具创建或修改 `.html` 文件时，面板会自动追踪这些文件。点开其中一个，即可在内嵌的 工作台编辑器里改文案、图片、布局和样式；切到**预览**验证交互，再点**保存**把结果写回同一个源文件。
 
 ### 安装
 
@@ -122,4 +122,4 @@ npm run build
 npm test
 ```
 
-构建会把前端工作台打包为一个 `workbench.html`，并复制无第三方依赖的 Python 服务和校验器到 Skill。GrapesJS 在服务首次启动时下载固定版本、校验 SHA-256 后写入本机缓存；下载顺序优先使用 npmmirror，再回退到其他公共源，后续启动可离线复用。
+构建会把前端工作台打包为一个 `workbench.html`，并复制无第三方依赖的 Python 服务和校验器到 Skill。随附编辑器的首次启动也支持离线使用。
