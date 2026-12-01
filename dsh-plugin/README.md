@@ -59,7 +59,7 @@ dsh-plugin/
 ```sh
 node dsh-plugin/build.mjs
 npm pack ./dsh-plugin
-dsh plugin --profile web add -w ./vibe-x-dsh-html-workbench-0.3.2.tgz
+dsh plugin --profile web add -w ./vibe-x-dsh-html-workbench-0.4.0.tgz
 ```
 
 `-w` 由 pnpm 处理，允许将依赖添加到 Web profile 的 workspace 根目录。装完后重启 `dsh web`，并在右侧栏的「新标签页」中打开 **HTML Workbench**。
