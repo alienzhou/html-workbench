@@ -462,6 +462,8 @@ class HttpTests(unittest.TestCase):
 HEALTHY_PAYLOAD = {
     "service": workbench.SERVICE_NAME,
     "capabilities": list(workbench.SERVICE_CAPABILITIES),
+    "serviceDigest": workbench.SERVICE_DIGEST,
+    "editorDigest": workbench.hashlib.sha256((PROJECT_ROOT / "skill/html-workbench/assets/workbench.html").read_bytes()).hexdigest(),
 }
 
 
@@ -475,7 +477,7 @@ class OpenCommandTests(unittest.TestCase):
             file=str(self.page),
             editor_root=str(self.root),
             port=4317,
-            asset=None,
+            asset=str(PROJECT_ROOT / "skill/html-workbench/assets/workbench.html"),
             vendor_cache=str(self.root / "vendor"),
             log_dir=str(self.root / "logs"),
             wait=0.2,
@@ -521,6 +523,19 @@ class OpenCommandTests(unittest.TestCase):
             self.assertEqual(workbench.command_open(self.args, MODULE_PATH), 0)
         stop.assert_called_once()
         start.assert_called_once()
+        self.assertFalse(json.loads(output.getvalue())["reused"])
+
+    def test_matching_schema_replaces_different_editor_but_reuses_identical_bundle(self):
+        asset = Path(self.args.asset)
+        self.assertTrue(workbench.compatible_editor(HEALTHY_PAYLOAD, asset))
+        self.assertFalse(workbench.compatible_editor({**HEALTHY_PAYLOAD, "serviceDigest": "0" * 64}, asset))
+        old = {**HEALTHY_PAYLOAD, "editorDigest": "0" * 64}
+        with mock.patch.object(workbench, "health", side_effect=[old, None, HEALTHY_PAYLOAD]), \
+             mock.patch.object(workbench, "stop_service", return_value=True) as stop, \
+             mock.patch.object(workbench, "start_detached", return_value=(999, self.root / "service.log")), \
+             contextlib.redirect_stdout(io.StringIO()) as output:
+            workbench.command_open(self.args, MODULE_PATH)
+        stop.assert_called_once_with(self.args.port)
         self.assertFalse(json.loads(output.getvalue())["reused"])
 
     def test_open_fails_loudly_when_outdated_service_will_not_stop(self):

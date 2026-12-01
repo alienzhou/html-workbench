@@ -5,7 +5,7 @@ description: Start or reuse the bundled local HTML Workbench and return a visual
 
 # HTML Workbench
 
-Open a complete local HTML document in the bundled GrapesJS workbench. Keep the source file as the shared source of truth for visual edits and later AI edits.
+Open a complete local HTML document in the bundled workbench. Keep the source file as the shared source of truth for visual edits and later AI edits.
 
 ## Workflow
 
@@ -30,7 +30,7 @@ For an existing page that intentionally has relative resources, omit `--require-
 <python> <skill-dir>/scripts/workbench.py open <absolute-html-path>
 ```
 
-8. On the first run, allow the service to download the pinned GrapesJS assets. It verifies their SHA-256 hashes and caches them locally; later runs do not require network access. Do not download or inject an unverified substitute yourself.
+8. The bundled editor supports offline use from the first launch.
 9. Read the JSON written to stdout. When `ok` is true, open `url` in the available browser when browser control is available. In every final response, also return the URL as a clickable link, name the generated HTML file, and state whether the service was started or reused. If a browser cannot be opened automatically, tell the user to open that exact URL in any browser.
 10. If startup fails, report the returned error and inspect the log path when one is provided. For `VENDOR_DOWNLOAD_FAILED`, explain that all configured sources were unreachable and ask the user to check the network before retrying. Do not replace the service with an ad-hoc server.
 

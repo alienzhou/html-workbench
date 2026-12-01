@@ -9,7 +9,10 @@ const layers = qs('#layer-tree')
 const inspector = qs('#inspector-panel')
 const control = qs('#control-panel')
 const status = qs('#status')
-const narrow = matchMedia('(max-width: 680px)')
+const narrow = matchMedia(parent === window ? '(max-width: 900px)' : '(max-width: 1100px)')
+const panelLayouts = new Map()
+let autoReveal = true
+let publishingContext = false
 const params = new URLSearchParams(location.search)
 const boards = new Map()
 const backgroundBoards = new Map()
@@ -35,6 +38,8 @@ let hover
 let measuring = false
 let dragHints
 let editingText
+let inlineDirty = false
+let finishTextEdit
 let saveTimer
 let writing
 let restoring = false
@@ -74,14 +79,18 @@ function readDraft(file) {
   catch { return null }
 }
 
+function hasDraft(board) {
+  return Boolean(board.group) || board.current !== board.disk
+}
+
 function rememberDraft(board) {
   try {
-    if (board.current === board.disk) {
+    if (!hasDraft(board)) {
       sessionStorage.removeItem(draftKey(board.file))
       return
     }
     sessionStorage.setItem(draftKey(board.file), JSON.stringify({
-      revision: board.revision, html: board.current,
+      revision: board.revision, html: board.current, group: board.group,
       prefix: board.prefix, suffix: board.suffix, headStart: board.headStart,
     }))
   } catch { /* Save errors and beforeunload still report unsaved edits if storage is unavailable. */ }
@@ -108,27 +117,48 @@ function offerConflict(board) {
     link.click()
     setTimeout(() => URL.revokeObjectURL(url), 1000)
   })
-  const reload = button('使用磁盘版本', async () => {
-    if (writing || restoring || !confirm('放弃此文件的未保存编辑，加载磁盘版本？')) return
+  const group = board.group
+  const reload = button(group ? '整组使用磁盘版本' : '使用磁盘版本', async () => {
+    const files = group?.files || [board.file]
+    const question = group ? '放弃以下文件整组未保存的编辑，使用各自的磁盘版本？\n' + files.join('\n') : '放弃此文件的未保存编辑，加载磁盘版本？'
+    if (writing || restoring || !confirm(question)) return
+    restoring = true
     try {
-      const data = await request(documentRoute(board.file))
-      await paint(board, data.html, data.locations)
-      board.current = data.html
-      board.disk = data.html
-      board.revision = data.revision
-      board.conflict = false
-      rememberDraft(board)
-      clearDocumentHistory(board)
-      for (const node of [...selection]) if (!owner(node)) selection.delete(node)
+      const members = await Promise.all(files.map(openBackground))
+      const documents = await Promise.all(files.map((file) => request(documentRoute(file))))
+      await Promise.all(members.map((member, i) => paint(member, documents[i].html, documents[i].locations)))
+      if (group) {
+        const tokens = new Map(tokenList().map((token) => [token.key, token]))
+        for (const [key, original] of Object.entries(group.tokens)) {
+          if (original) tokens.set(key, original)
+          else tokens.delete(key)
+        }
+        layout.tokens = [...tokens.values()]
+        rememberLayout()
+      }
+      members.forEach((member, i) => {
+        const data = documents[i]
+        member.disk = member.current = data.html
+        member.revision = data.revision
+        member.group = undefined
+        member.conflict = false
+        rememberDraft(member)
+        clearDocumentHistory(member)
+        previewBoard(member)
+      })
+      for (const node of selection) if (!owner(node)) selection.delete(node)
       updateSelection()
       queueSave()
     } catch (error) { notify(error.message, true) }
+    finally { restoring = false }
   })
+
   notice.append(element('span', '', board.label + ' 在磁盘上已更新。'), download, reload)
 }
 
 function setStatus(message, state = 'idle') {
   status.dataset.state = state
+  status.querySelector('em').textContent = ({ saved: '已同步', dirty: '待保存', saving: message, conflict: '有冲突', error: '失败' })[state] || '就绪'
   status.title = message
   status.querySelector('b').textContent = message
 }
@@ -188,10 +218,16 @@ function iconButton(name, label, action, className) {
   return node
 }
 
-function activate(board) {
+function activate(board, extend = false) {
+  if (active !== board && !extend) {
+    for (const node of selection) if (node.ownerDocument !== board?.doc) selection.delete(node)
+    updateSelection()
+  }
   active = board
   for (const item of boards.values()) item.card.classList.toggle('active', item === board)
   qs('#file-name').textContent = board?.label || '未打开文件'
+  qs('#file-menu-button').title = board?.file || '打开文件'
+  qs('#canvas-width').value = board?.fullWidth ? 'full' : String(board?.width || 768)
   qs('#file-input').value = board?.file || ''
   for (const control of document.querySelectorAll('[data-width]')) {
     const selected = control.dataset.width === (board?.fullWidth ? 'full' : String(board?.width))
@@ -492,17 +528,18 @@ async function paint(board, source, locations) {
 
 async function loadBoardSource(board, data) {
   const draft = readDraft(board.file)
-  if (!draft || draft.html === data.html) {
+  if (!draft || (!draft.group && draft.html === data.html)) {
     sessionStorage.removeItem(draftKey(board.file))
     await paint(board, data.html, data.locations)
     return
   }
+  board.group = draft.group
   board.current = draft.html
-  board.revision = draft.revision
+  board.revision = draft.html === data.html ? data.revision : draft.revision
   board.prefix = draft.prefix
   board.suffix = draft.suffix
   board.headStart = draft.headStart
-  board.conflict = draft.revision !== data.revision
+  board.conflict = board.revision !== data.revision
   await paint(board, draft.html)
 }
 
@@ -623,16 +660,16 @@ async function openFiles(files, preferred) {
     }
     if (failed.length) notify(failed[0].reason.message, true)
     updateSaveStatus()
-    if (opened.some((board) => !board.conflict && board.current !== board.disk)) queueSave()
+    if (opened.some(hasDraft)) queueSave()
   } finally {
     browsing = false
   }
 }
 
 async function removeBoard(board) {
-  if (board.current !== board.disk) {
+  if (hasDraft(board)) {
     await save()
-    if (board.current !== board.disk) return
+    if (hasDraft(board)) return
   }
   for (const node of selection) if (node.ownerDocument === board.doc) selection.delete(node)
   stopPreview(board)
@@ -703,7 +740,7 @@ function leftPanel() {
 }
 
 function revealSelectionPanels() {
-  if (mode === 'edit' && selection.size) setPanels(narrow.matches ? '' : 'layers', true)
+  if (mode === 'edit' && selection.size && !narrow.matches && autoReveal) setPanels('layers', true)
 }
 
 function select(node, extend = false) {
@@ -711,7 +748,7 @@ function select(node, extend = false) {
   if (!extend) selection.clear()
   if (extend && selection.has(node)) selection.delete(node)
   else selection.add(node)
-  activate(owner(node))
+  activate(owner(node), extend)
   revealSelectionPanels()
   updateSelection(true)
 }
@@ -1053,7 +1090,16 @@ function startTextEdit(board, text, offset) {
   editor.contentEditable = 'plaintext-only'
   editor.focus({ preventScroll: true })
   if (offset !== undefined) board.doc.getSelection().collapse(text, offset)
-  editor.addEventListener('blur', () => {
+  const textInput = () => {
+    inlineDirty = true
+    updateSaveStatus()
+  }
+  editor.addEventListener('input', textInput)
+  finishTextEdit = () => {
+    inlineDirty = false
+    editor.removeEventListener('input', textInput)
+    editor.removeEventListener('blur', finishTextEdit)
+    finishTextEdit = undefined
     if (mixed) {
       text.data = editor.childElementCount ? editor.innerText : editor.textContent
       editor.replaceWith(text)
@@ -1061,12 +1107,15 @@ function startTextEdit(board, text, offset) {
     else editor.setAttribute('contenteditable', editable)
     editingText = null
     finishChange(new Map([[board, before]]))
-  }, { once: true })
+    updateSaveStatus()
+  }
+  editor.addEventListener('blur', finishTextEdit)
 }
 
 function connectFrame(board) {
   const doc = board.doc
   const dragged = bindLayerDrag(board)
+  doc.addEventListener('pointerdown', () => { toggleFiles(false); toggleTools(false) }, true)
   doc.addEventListener('pointermove', (event) => {
     if (mode !== 'edit' || draggingCanvas || event.pointerType === 'touch') return
     setMeasuring(event.altKey)
@@ -1417,6 +1466,32 @@ function mutate(nodes, action) {
   finishChange(before)
 }
 
+// Files touched by one change must travel together until that change is committed.
+function linkChanges(members, previousTokens) {
+  if (members.length < 2 && !members.some((board) => board.group)) return
+  const files = new Set()
+  const tokens = {}
+  for (const board of members) {
+    files.add(board.file)
+    for (const file of board.group?.files || []) files.add(file)
+    Object.assign(tokens, board.group?.tokens)
+  }
+  if (previousTokens) {
+    const original = new Map(previousTokens.map((token) => [token.key, token]))
+    const current = new Map(tokenList().map((token) => [token.key, token]))
+    for (const key of new Set([...original.keys(), ...current.keys()])) {
+      if (!(key in tokens) && JSON.stringify(original.get(key)) !== JSON.stringify(current.get(key))) {
+        tokens[key] = original.get(key) || null
+      }
+    }
+  }
+  const group = { files: [...files].sort(), tokens }
+  for (const file of files) {
+    const board = findBoard(file)
+    if (board) { board.group = group; rememberDraft(board) }
+  }
+}
+
 function finishChange(before, tokenChange) {
   const changes = []
   for (const [board, original] of before) {
@@ -1427,6 +1502,7 @@ function finishChange(before, tokenChange) {
     changes.push({ board, before: original, after: next })
   }
   if (!changes.length && !tokenChange) return
+  linkChanges(changes.map(({ board }) => board), tokenChange?.before)
   if (tokenChange) {
     tokenChange.after = structuredClone(tokenList())
     rememberLayout()
@@ -1451,7 +1527,9 @@ async function historyStep(from, to, key) {
       board.current = source
       rememberDraft(board)
     }))
+    const previousTokens = entry.tokens && structuredClone(tokenList())
     if (entry.tokens) layout.tokens = structuredClone(entry.tokens[key])
+    linkChanges(entry.changes.map(({ board }) => board), previousTokens)
     to.push(entry)
     rememberLayout()
     updateSelection()
@@ -1465,11 +1543,14 @@ async function historyStep(from, to, key) {
 }
 
 function updateSaveStatus() {
+  qs('#undo-button').disabled = !undoStack.length
+  qs('#redo-button').disabled = !redoStack.length
   const items = allBoards()
   const conflict = items.find((board) => board.conflict)
   offerConflict(conflict)
   if (conflict) setStatus(`磁盘已更新，编辑仍保留：${conflict.label}`, 'conflict')
-  else if (items.some((board) => board.current !== board.disk)) setStatus('等待保存', 'dirty')
+  else if (inlineDirty) setStatus('正在编辑文字', 'dirty')
+  else if (items.some(hasDraft)) setStatus('等待保存', 'dirty')
   else setStatus(items.length ? '已与磁盘同步' : '等待打开文件', items.length ? 'saved' : 'idle')
 }
 
@@ -1479,41 +1560,57 @@ function queueSave() {
   saveTimer = setTimeout(save, 500)
 }
 
+let saveRequested = false
+
 async function save() {
   clearTimeout(saveTimer)
-  if (writing) return writing
-  const changed = allBoards().filter((board) => board.current !== board.disk)
-  if (!changed.length) return
-  const changes = changed.map((board) => ({ file: board.file, baseRevision: board.revision, html: board.current }))
-  setStatus('保存中', 'saving')
-  writing = (async () => {
+  if (writing) { saveRequested = true; return writing }
+  if (!allBoards().some(hasDraft)) return
+  writing = flushChanges()
+  try { await writing }
+  finally {
+    writing = null
+    if (saveRequested) { saveRequested = false; queueSave() }
+  }
+}
+
+async function flushChanges() {
+  const visited = new Set()
+  let failure
+  for (const seed of allBoards()) {
+    if (!hasDraft(seed) || visited.has(seed.file)) continue
+    const group = seed.group
+    const files = group?.files || [seed.file]
+    for (const file of files) visited.add(file)
     try {
+      const members = await Promise.all(files.map(openBackground))
+      if (seed.group !== group) { saveRequested = true; continue }
+      if (members.some((board) => board.conflict)) continue
+      if (seed.group && members.some((board) => JSON.stringify(board.group?.files) !== JSON.stringify(files))) {
+        // A missing sibling draft must never turn a recovered transaction into a partial write.
+        seed.conflict = true
+        continue
+      }
+      const groups = members.map((board) => board.group)
+      const changes = members.map((board) => ({ file: board.file, baseRevision: board.revision, html: board.current }))
+      setStatus('保存中', 'saving')
       const result = await request('/api/batch', jsonRequest('PUT', { changes }))
       for (const data of result.documents) {
         const board = findBoard(data.filePath)
-        if (!board) continue
         board.revision = data.revision
         board.disk = data.html
         board.conflict = false
+        if (board.group === groups[members.indexOf(board)]) board.group = undefined
         rememberDraft(board)
+        if (hasDraft(board)) saveRequested = true
       }
-      updateSaveStatus()
-      if (allBoards().some((board) => board.current !== board.disk)) queueSave()
     } catch (error) {
-      const board = findBoard(error.file)
-      if (board && error.code === 'REVISION_CONFLICT') {
-        board.conflict = true
-        offerConflict(board)
-      }
-      setStatus(error.message, error.code === 'REVISION_CONFLICT' ? 'conflict' : 'error')
-      notify(error.message, true)
+      if (error.code === 'REVISION_CONFLICT') (findBoard(error.file) || seed).conflict = true
+      else failure = error
     }
-  })()
-  try {
-    await writing
-  } finally {
-    writing = null
   }
+  updateSaveStatus()
+  if (failure) { setStatus(failure.message, 'error'); notify(failure.message, true) }
 }
 
 async function showVersions() {
@@ -1535,7 +1632,7 @@ async function showVersions() {
   title.id = 'version-dialog-title'
   dialog.setAttribute('aria-labelledby', title.id)
   dialog.append(title, element('p', '', board.label), list, preview, actions)
-  dialog.addEventListener('close', () => dialog.remove(), { once: true })
+  dialog.addEventListener('close', () => { dialog.remove(); qs('#file-menu-button').focus() }, { once: true })
   document.body.append(dialog)
   dialog.showModal()
   list.textContent = '正在读取版本…'
@@ -1553,7 +1650,7 @@ async function showVersions() {
       if (version === current) row.append(element('span', '', '当前'))
       else {
         const tools = element('div')
-        tools.append(button('查看', () => viewVersion(version.revision)), button('恢复', () => restore(version, current.revision)))
+        tools.append(button('查看', () => viewVersion(version.revision)), button('恢复', () => restore(version, current.revision), 'restore-version'))
         row.append(tools)
       }
       list.append(row)
@@ -1573,7 +1670,7 @@ async function showVersions() {
 
   const restore = async (version, baseRevision) => {
     if (restoring || writing || boards.get(board.file) !== board) return
-    if (board.current !== board.disk) return notify('请先保存当前编辑，再恢复历史版本。', true)
+    if (hasDraft(board)) return notify('请先保存当前编辑，再恢复历史版本。', true)
     restoring = true
     try {
       const data = await request(route, jsonRequest('POST', { revision: version.revision, baseRevision }))
@@ -2182,7 +2279,9 @@ function renderInspectorFields() {
   renderEffects(selected)
   qs('[data-panel-content="styles"] > p').textContent = selected.length > 1 ? `已选 ${selected.length} 个图层` : first ? nameOf(first) : '未选择图层'
   qs('.font-picker').hidden = !first
-  qs('#context-button').hidden = !first
+  qs('#context-button').disabled = selected.length !== 1 || publishingContext
+  qs('#context-button').title = selected.length === 1 ? nameOf(first) : '请先选择一个元素'
+  qs('#replace-image-button').disabled = !first?.matches('img')
   qs('#attributes-panel').hidden = !first || selected.length !== 1 || !first.matches('img,a')
   for (const [field, attribute] of [['#src-input', 'src'], ['#alt-input', 'alt'], ['#href-input', 'href']]) {
     const input = qs(field)
@@ -2235,35 +2334,87 @@ function renderInspectorFields() {
 
 async function sendSelectionToChat(node) {
   const board = owner(node)
-  if (!board) return
+  if (!board || publishingContext) return
   const path = layerPath(node)
   const identity = ['data-wb-id', 'id', 'data-mode'].map((name) => ({ name, value: node.getAttribute(name) })).find(({ value }) => value)
+  const selector = identity ? node.localName + '[' + identity.name + '=' + JSON.stringify(identity.value) + ']' : node.localName + ' @ ' + path.join('.')
+  const draft = {
+    markdown: ['## 视觉选区（画布快照）', '文件：' + board.file, '元素：' + selector,
+      '来源：当前画布；磁盘内容可能不同。', '所见文字：' + node.textContent.trim().slice(0, 360),
+      '选中片段：', '~~~html', node.outerHTML.slice(0, 2400), '~~~'].join('\n'),
+  }
+  const revision = board.revision
+  publishingContext = true
+  qs('#context-button').disabled = true
   try {
-    const packet = await request(`/api/context?file=${encodeURIComponent(board.file)}`, jsonRequest('POST', {
-      selections: [{ tag: node.localName, path, identity, textHint: node.textContent.trim().slice(0, 80) }],
-    }))
-    publishContext(packet)
-    notify('已添加到对话上下文')
+    let packet = draft
+    if (!board.conflict && board.current === board.disk && !editingText) {
+      const disk = await request(`/api/context?file=${encodeURIComponent(board.file)}`, jsonRequest('POST', {
+        selections: [{ tag: node.localName, path, identity, textHint: node.textContent.trim().slice(0, 80) }],
+      }))
+      if (disk.revision === revision) packet = { markdown: '来源：已保存的磁盘版本\n' + disk.markdown }
+    }
+    await publishContext(packet)
   } catch (error) {
-    notify(error.message, true)
+    showContextCopy(draft.markdown, '无法引用磁盘版本，可复制本次画布选区。')
+  } finally {
+    publishingContext = false
+    qs('#context-button').disabled = selection.size !== 1
   }
 }
 
-// The workbench runs inside an iframe in the DSH panel.
-function publishContext(packet) {
-  const first = packet.selections[0] || {}
-  const message = {
-    type: 'html-workbench:context',
-    filePath: packet.filePath,
-    fileName: packet.fileName,
-    revision: packet.revision,
-    key: first.identity ? `${first.identity.name}=${first.identity.value}` : `path:${(first.path || []).join('-')}`,
-    label: first.selector || first.tag || 'element',
-    textHint: first.text || '',
-    markdown: packet.markdown,
+function showContextCopy(text, reason) {
+  const dialog = element('dialog', 'context-dialog')
+  const title = element('h2', '', '复制选区')
+  title.id = 'context-copy-title'
+  dialog.setAttribute('aria-labelledby', title.id)
+  const note = element('p', '', reason)
+  const field = element('textarea')
+  field.readOnly = true
+  field.value = text
+  field.setAttribute('aria-label', '选区上下文')
+  const actions = element('div', 'dialog-actions')
+  actions.append(button('关闭', () => dialog.close()), button('复制内容', async () => {
+    try {
+      await navigator.clipboard.writeText(text)
+      dialog.close()
+      notify('选区已复制，可粘贴到聊天框')
+    } catch {
+      field.focus()
+      field.select()
+      note.textContent = '文本已选中，请用系统复制快捷键。'
+    }
+  }))
+  dialog.append(title, note, field, actions)
+  dialog.addEventListener('close', () => dialog.remove(), { once: true })
+  document.body.append(dialog)
+  dialog.showModal()
+}
+
+async function publishContext(packet) {
+  const text = packet.markdown
+  if (parent === window) {
+    try {
+      await navigator.clipboard.writeText(text)
+      notify('选区已复制')
+    } catch { showContextCopy(text, '请复制以下内容，再粘贴到聊天框。') }
+    return
   }
-  if (window.parent !== window) window.parent.postMessage(message, '*')
-  else navigator.clipboard?.writeText(packet.markdown).catch(() => {})
+  let result
+  if (document.referrer) {
+    const channel = new MessageChannel()
+    try {
+      result = await new Promise((resolve) => {
+        const timeout = setTimeout(() => resolve('unavailable'), 1600)
+        channel.port1.onmessage = ({ data }) => { clearTimeout(timeout); resolve(data) }
+        parent.postMessage({ type: 'html-workbench:context', markdown: text },
+          new URL(document.referrer).origin, [channel.port2])
+      })
+    } finally { channel.port1.close() }
+  }
+  if (result === 'inserted') notify('已插入聊天草稿')
+  else if (result === 'present') notify('该选区已在聊天草稿中')
+  else showContextCopy(text, '聊天框未确认接收。选区已保留，可复制后粘贴。')
 }
 
 let previewGeneration = 0
@@ -2383,9 +2534,15 @@ function previewBoard(board) {
 
 function shortcuts(event) {
   if (event.key === 'Alt') setMeasuring(true)
-  if (event.target?.closest?.('input,textarea,select,[contenteditable]')) return
   const command = event.metaKey || event.ctrlKey
   const key = event.key.toLowerCase()
+  if (command && key === 's') {
+    event.preventDefault()
+    finishTextEdit?.()
+    void save()
+    return
+  }
+  if (event.target?.closest?.('input,textarea,select,[contenteditable]')) return
   if (event.code === 'Space' && mode === 'edit') {
     spaceDown = true
     canvas.dataset.panning = 'true'
@@ -2396,7 +2553,6 @@ function shortcuts(event) {
     if (event.shiftKey) void historyStep(redoStack, undoStack, 'after')
     else void historyStep(undoStack, redoStack, 'before')
   }
-  if (command && key === 's') { event.preventDefault(); void save() }
   if (key === 'escape') { selection.clear(); updateSelection(); toggleFiles(false) }
   if (event.shiftKey && event.code === 'Digit1') fit()
   if (event.shiftKey && event.code === 'Digit2') focusSelection()
@@ -2416,8 +2572,15 @@ function releaseSpace(event) {
 }
 
 function toggleFiles(show) {
+  if (show) toggleTools(false)
   qs('#file-popover').hidden = !show
   qs('#file-menu-button').setAttribute('aria-expanded', String(show))
+}
+
+function toggleTools(show) {
+  if (show) toggleFiles(false)
+  qs('#tools-popover').hidden = !show
+  qs('#tools-button').setAttribute('aria-expanded', String(show))
 }
 
 async function browseDirectory() {
@@ -2447,7 +2610,7 @@ async function browseDirectory() {
       let restored = []
       if (directory !== result.directory) {
         await save()
-        if (allBoards().some((board) => board.current !== board.disk)) return
+        if (allBoards().some(hasDraft)) return
         rememberLayout()
         for (const board of [...boards.values()]) {
           if (!result.files.some((file) => file.path === board.file)) {
@@ -2548,7 +2711,7 @@ async function keepFilesInSync() {
       const known = board.revision
       const data = await request(documentRoute(board.file) + `&revision=${encodeURIComponent(known)}`)
       if (!data || writing || restoring || browsing || draggingCanvas || boards.get(board.file) !== board || board.revision !== known || data.revision === known) return
-      if (board.current !== board.disk || editingText?.ownerDocument === board.doc) {
+      if (hasDraft(board) || editingText?.ownerDocument === board.doc) {
         board.conflict = true
         updateSaveStatus()
         return
@@ -2641,8 +2804,45 @@ async function insertLocalImage(board, file) {
 }
 
 function bindControls() {
+  const toolbar = qs('.topbar')
+  const syncToolbarHeight = () => workbench.style.setProperty('--top', toolbar.offsetHeight + 'px')
+  new ResizeObserver(syncToolbarHeight).observe(toolbar)
+  syncToolbarHeight()
   qs('#directory-input').value = directory
   qs('#file-menu-button').onclick = () => toggleFiles(qs('#file-popover').hidden)
+  qs('#tools-button').onclick = () => toggleTools(qs('#tools-popover').hidden)
+  const closePopovers = () => {
+    const trigger = !qs('#file-popover').hidden ? qs('#file-menu-button') : qs('#tools-button')
+    toggleTools(false)
+    toggleFiles(false)
+    trigger.focus()
+  }
+  toolbar.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && (!qs('#file-popover').hidden || !qs('#tools-popover').hidden)) {
+      event.preventDefault()
+      closePopovers()
+    }
+  })
+  document.addEventListener('pointerdown', (event) => {
+    if (!toolbar.contains(event.target)) { toggleFiles(false); toggleTools(false) }
+  })
+  qs('#tools-popover').addEventListener('click', (event) => {
+    if (event.target.closest('button:not([data-width])')) closePopovers()
+  })
+  let hostOrigin
+  window.addEventListener('message', (event) => {
+    if (parent === window || event.source !== parent) return
+    if (event.data?.type === 'html-workbench:host-controls') {
+      hostOrigin = event.origin
+      qs('#host-tools-button').hidden = false
+      parent.postMessage({ type: 'html-workbench:host-ready' }, hostOrigin)
+    }
+    if (event.data?.type === 'html-workbench:return' && event.origin === hostOrigin) qs('#file-menu-button').focus()
+  })
+  qs('#host-tools-button').onclick = () => {
+    closePopovers()
+    if (hostOrigin) parent.postMessage({ type: 'html-workbench:open-host' }, hostOrigin)
+  }
   qs('#browse-button').onclick = browseDirectory
   qs('#directory-input').onkeydown = (event) => { if (event.key === 'Enter') void browseDirectory() }
   const open = async () => {
@@ -2653,14 +2853,14 @@ function bindControls() {
   qs('#open-button').onclick = open
   qs('#file-input').onkeydown = (event) => { if (event.key === 'Enter') void open() }
   qs('#layer-search').oninput = renderLayers
-  qs('#close-panel-button').onclick = () => setPanels('', !inspector.hidden)
-  qs('#close-inspector-button').onclick = () => setPanels(leftPanel(), false)
-  qs('#pin-panel-button').hidden = true
+  qs('#close-panel-button').onclick = () => { autoReveal = false; setPanels('', !inspector.hidden) }
+  qs('#close-inspector-button').onclick = () => { autoReveal = false; setPanels(leftPanel(), false) }
   qs('#token-button').onclick = () => {
     qs('#token-panel').hidden = !qs('#token-panel').hidden
     renderTokens()
   }
   for (const toggle of document.querySelectorAll('[data-panel]')) toggle.onclick = () => {
+    autoReveal = false
     const panel = toggle.dataset.panel
     if (panel === 'styles') {
       setPanels(narrow.matches ? '' : leftPanel(), inspector.hidden)
@@ -2693,6 +2893,11 @@ function bindControls() {
       rememberLayout()
     }
   }
+  qs('#canvas-width').onchange = (event) => qs('[data-width="' + event.target.value + '"]').click()
+  if (parent === window) {
+    qs('#context-button span').textContent = '复制选区'
+    qs('#context-button').setAttribute('aria-label', '复制选区上下文')
+  }
   for (const control of document.querySelectorAll('[data-width]')) control.onclick = () => {
     if (!active) return
     const fullscreen = control.dataset.width === 'full'
@@ -2716,7 +2921,7 @@ function bindControls() {
   qs('#fit-button').onclick = () => fit()
   qs('#fit-button').title = '适应全部画板（Shift+1）'
   qs('#save-button').onclick = save
-  qs('#versions-button').onclick = showVersions
+  qs('#versions-button').onclick = () => { closePopovers(); void showVersions() }
   qs('#undo-button').onclick = () => historyStep(undoStack, redoStack, 'before')
   qs('#redo-button').onclick = () => historyStep(redoStack, undoStack, 'after')
   qs('#context-button').onclick = () => {
@@ -2768,7 +2973,8 @@ function bindControls() {
   document.addEventListener('keyup', releaseSpace)
   window.addEventListener('blur', () => releaseSpace())
   window.addEventListener('beforeunload', (event) => {
-    if (allBoards().some((board) => board.current !== board.disk)) event.preventDefault()
+    finishTextEdit?.()
+    if (allBoards().some(hasDraft)) event.preventDefault()
   })
 }
 
@@ -2781,7 +2987,16 @@ new ResizeObserver(() => {
   keepBoardInView()
   transform()
 }).observe(canvas)
-setPanels(narrow.matches ? '' : 'layers', !narrow.matches)
+function restorePanelLayout(compact) {
+  const previous = panelLayouts.get(compact)
+  autoReveal = previous?.autoReveal ?? true
+  setPanels(previous?.left ?? (compact ? '' : 'layers'), previous?.right ?? !compact)
+}
+restorePanelLayout(narrow.matches)
+narrow.addEventListener('change', ({ matches }) => {
+  panelLayouts.set(!matches, { left: leftPanel(), right: !inspector.hidden, autoReveal })
+  restorePanelLayout(matches)
+})
 renderInspector()
 const initial = params.get('file')
 async function start() {

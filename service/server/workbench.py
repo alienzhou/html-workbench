@@ -39,6 +39,7 @@ from typing import Any
 
 SERVICE_NAME = "html-workbench"
 SERVICE_VERSION = "2.2.0"
+SERVICE_DIGEST = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
 
 DEFAULT_PORT = 4317
 # Capability names advertised by /api/health. `command_open` refuses to reuse a
@@ -60,6 +61,7 @@ SERVICE_CAPABILITIES = (
     "local-font-families",
     "conditional-document-read",
     "document-version-history",
+    "editor-bundle-digest",
 )
 MAX_REQUEST_BYTES = 8 * 1024 * 1024
 SCRIPT_PATTERN = re.compile(r"^<script\b[\s\S]*</script\s*>$", re.IGNORECASE)
@@ -1783,6 +1785,7 @@ class WorkbenchServer(ThreadingHTTPServer):
         log_file: Path | None = None,
     ) -> None:
         self.asset_file = asset_file.resolve(strict=True)
+        self.editor_digest = hashlib.sha256(self.asset_file.read_bytes()).hexdigest()
         self.editor_root = editor_root.resolve(strict=True)
         self.vendor_files = {name: path.resolve(strict=True) for name, path in vendor_files.items()}
         self.vendor_routes = {str(metadata["route"]): name for name, metadata in VENDOR_ASSETS.items()}
@@ -1893,6 +1896,8 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
                     "port": self.server.server_port,
                     "editorRoot": str(self.server.editor_root),
                     "capabilities": list(SERVICE_CAPABILITIES),
+                    "editorDigest": self.server.editor_digest,
+                    "serviceDigest": SERVICE_DIGEST,
                 }
                 # Report where this process really writes. The host shows these in
                 # its diagnostics, so a REUSED service describes its own
@@ -2265,13 +2270,17 @@ def command_serve(args: argparse.Namespace, script_file: Path) -> int:
                 SERVICE_VERSION, sys.version.split()[0], sys.platform, args.port, sys.executable, Path.cwd())
     asset_file = Path(args.asset).expanduser().resolve(strict=True) if args.asset else default_asset_file(script_file)
     editor_root = Path(args.editor_root).expanduser().resolve(strict=True)
-    # Logs and cache are both disposable, so they follow the writable location the
-    # sandbox really granted instead of the path the parent requested.
-    failures: list[str] = []
-    vendor_cache = pick_writable_dir(*vendor_candidates(args.vendor_cache, log_directory), failures=failures)
-    for failure in failures:
-        logger.warning("vendor_directory_rejected %s", failure)
-    vendor_files = ensure_vendor_assets(vendor_cache)
+    if getattr(args, "replace_outdated", False):
+        retire_outdated(args.port, health(args.port), asset_file)
+    vendor_cache = None
+    vendor_files = {}
+    # Older custom editor shells can still request the optional compatibility assets.
+    if b"/vendor/grapesjs/" in asset_file.read_bytes():
+        failures: list[str] = []
+        vendor_cache = pick_writable_dir(*vendor_candidates(args.vendor_cache, log_directory), failures=failures)
+        for failure in failures:
+            logger.warning("vendor_directory_rejected %s", failure)
+        vendor_files = ensure_vendor_assets(vendor_cache)
     server = WorkbenchServer(("127.0.0.1", args.port), asset_file, editor_root, vendor_files, log_directory, vendor_cache, log_file)
     logger.info("service_ready port=%s editorRoot=%s logFile=%s vendorCache=%s", args.port, editor_root, log_file, vendor_cache)
     # The host surfaces these two paths in its diagnostics, so the panel shows the
@@ -2283,7 +2292,7 @@ def command_serve(args: argparse.Namespace, script_file: Path) -> int:
         "editorRoot": str(editor_root),
         "logDir": str(log_directory),
         "logFile": str(log_file) if log_file is not None else None,
-        "vendorCache": str(vendor_cache),
+        "vendorCache": str(vendor_cache) if vendor_cache else None,
     }, ensure_ascii=False), flush=True)
     try:
         server.serve_forever(poll_interval=0.25)
@@ -2295,22 +2304,29 @@ def command_serve(args: argparse.Namespace, script_file: Path) -> int:
     return 0
 
 
+def compatible_editor(payload: dict[str, Any] | None, asset: Path) -> bool:
+    return bool(
+        is_reusable(payload)
+        and payload.get("serviceDigest") == SERVICE_DIGEST
+        and payload.get("editorDigest") == hashlib.sha256(asset.read_bytes()).hexdigest()
+    )
+
+
+def retire_outdated(port: int, existing: dict[str, Any] | None, asset: Path) -> None:
+    if existing is not None and not compatible_editor(existing, asset):
+        if not stop_service(port) or health(port) is not None:
+            raise WorkbenchError("SERVER_OUTDATED", f"端口 {port} 上的旧服务未能退出。", 500)
+
+
 def command_open(args: argparse.Namespace, script_file: Path) -> int:
     target = Path(args.file).expanduser().resolve(strict=True)
     editor_root = Path(args.editor_root).expanduser().resolve(strict=True)
     resolve_html_file(str(target))
     existing = health(args.port)
-    if existing is not None and not is_reusable(existing):
-        # Same port, older code: retire it rather than serve a new UI against a
-        # stale API. Nothing is lost — the service keeps no state of its own.
-        stop_service(args.port)
-        existing = health(args.port)
-        if existing is not None:
-            raise WorkbenchError(
-                "SERVER_OUTDATED",
-                f"端口 {args.port} 上有旧版服务且无法自动停止，请手动结束该进程后重试。",
-                500,
-            )
+    asset_file = Path(args.asset).expanduser().resolve(strict=True) if args.asset else default_asset_file(script_file)
+    if existing is not None and not compatible_editor(existing, asset_file):
+        retire_outdated(args.port, existing, asset_file)
+        existing = None
     reused = existing is not None
     pid: int | None = None
     log_file: Path | None = None
@@ -2345,6 +2361,7 @@ def build_parser() -> argparse.ArgumentParser:
     serve.add_argument("--asset", help="override the bundled workbench.html path")
     serve.add_argument("--vendor-cache", default=str(default_vendor_cache()), help="directory for verified GrapesJS files")
     serve.add_argument("--log-dir", default=str(default_log_dir()), help="directory for rotating service logs")
+    serve.add_argument("--replace-outdated", action="store_true", help="retire an incompatible HTML Workbench on this port")
     serve.add_argument("--bounded-output", action="store_true", help=argparse.SUPPRESS)
 
     open_command = subparsers.add_parser("open", help="start or reuse the service and print an editor URL")
@@ -2432,6 +2449,8 @@ def main() -> int:
             return command_stop(args)
         failures: list[str] = []
         payload = health(args.port, failures=failures)
+        if payload is not None:
+            payload["reusable"] = compatible_editor(payload, default_asset_file(script_file))
         print(json.dumps(payload or {"ok": False, "error": "SERVER_UNAVAILABLE", "detail": failures}, ensure_ascii=False))
         return 0 if payload else 1
     except WorkbenchError as caught:

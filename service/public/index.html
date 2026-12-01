@@ -34,8 +34,6 @@
     <symbol id="wb-layers" viewBox="0 0 24 24"><path d="M12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83z" />
   <path d="M2 12a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 12" />
   <path d="M2 17a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 17" /></symbol>
-    <symbol id="wb-pin" viewBox="0 0 24 24"><path d="M12 17v5" />
-  <path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z" /></symbol>
     <symbol id="wb-x" viewBox="0 0 24 24"><path d="M18 6 6 18" />
   <path d="m6 6 12 12" /></symbol>
     <symbol id="wb-chevron-right" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6" /></symbol>
@@ -73,71 +71,86 @@
   <rect width="10" height="6" x="7" y="2" rx="2" />
   <path d="M2 22h20" /></symbol>
   </svg>
-  <main class="workbench" data-html-workbench="true">
+  <main class="workbench" data-html-workbench="true" data-mode="edit">
     <header class="topbar" aria-label="编辑器工具栏">
       <div class="toolbar-start">
         <div class="toolbar-cluster file-cluster">
-          <button id="file-menu-button" class="file-menu-button" type="button" aria-expanded="false">
-            <span class="product-mark">HTML</span>
+          <button id="file-menu-button" class="file-menu-button" aria-expanded="false">
             <strong id="file-name">未打开文件</strong>
-            <span id="status" class="sync-status" data-state="idle"><i></i><b>等待打开文件</b></span>
+            <span id="status" class="sync-status" data-state="idle"><i></i><em>未打开</em><b>等待打开文件</b></span>
             <svg aria-hidden="true"><use href="#wb-chevron-down"></use></svg>
           </button>
           <div id="file-popover" class="file-popover" hidden>
+            <div class="file-actions">
+              <button id="versions-button" class="edit-action" title="历史版本">历史版本</button>
+              <button id="host-tools-button" hidden>DSH 文件与服务</button>
+            </div>
             <label for="directory-input">工作目录</label>
             <div class="file-open-row">
               <input id="directory-input" aria-label="工作目录绝对路径" placeholder="/absolute/path/project">
-              <button id="browse-button" type="button">读取目录</button>
+              <button id="browse-button">读取目录</button>
             </div>
             <div id="file-list" class="workspace-file-list" hidden></div>
             <label for="file-input">本地 HTML 文件</label>
             <div class="file-open-row">
               <input id="file-input" aria-label="HTML 文件绝对路径" placeholder="/absolute/path/page.html">
-              <button id="open-button" type="button">打开</button>
+              <button id="open-button">打开</button>
             </div>
             <p>输入绝对路径，工作台会直接读取并同步保存。</p>
           </div>
         </div>
-        <nav class="tool-rail" aria-label="编辑工具">
-          <button type="button" data-panel="blocks" aria-controls="control-panel" aria-expanded="false" aria-label="添加内容" title="添加内容">
+      </div>
+      <div class="tool-menu">
+        <button id="tools-button" aria-controls="tools-popover" aria-expanded="false">工具 <svg aria-hidden="true"><use href="#wb-chevron-down"></use></svg></button>
+        <div id="tools-popover" class="tools-popover" hidden>
+          <fieldset class="edit-action"><legend>编辑工具</legend>
+        <div class="tool-rail">
+          <button data-panel="blocks" aria-controls="control-panel" aria-expanded="false" aria-label="添加内容" title="添加内容">
             <svg aria-hidden="true"><use href="#wb-plus"></use></svg>
             <span>添加</span>
           </button>
-          <button type="button" data-panel="styles" aria-controls="inspector-panel" aria-expanded="false" aria-label="调整样式" title="调整样式">
+          <button data-panel="styles" aria-controls="inspector-panel" aria-expanded="false" aria-label="调整样式" title="调整样式">
             <svg aria-hidden="true"><use href="#wb-sliders-horizontal"></use></svg>
             <span>样式</span>
           </button>
-          <button type="button" data-panel="layers" aria-controls="control-panel" aria-expanded="false" aria-label="图层" title="图层">
+          <button data-panel="layers" aria-controls="control-panel" aria-expanded="false" aria-label="图层" title="图层">
             <svg aria-hidden="true"><use href="#wb-layers"></use></svg>
             <span>图层</span>
           </button>
-        </nav>
-      </div>
-
-      <div class="toolbar-cluster viewport-controls" aria-label="工作台模式和画布尺寸">
-        <button type="button" data-mode="edit" class="mode-button active" aria-pressed="true">编辑</button>
-        <button type="button" data-mode="preview" class="mode-button" aria-pressed="false">预览</button>
-        <span class="toolbar-separator" aria-hidden="true"></span>
-        <button id="focus-board-button" type="button" title="回到当前页面">回到页面</button>
-        <button id="fit-button" class="fit-button active" type="button" aria-pressed="true">适应</button>
-        <button type="button" data-width="375">375</button>
-        <button type="button" data-width="768" class="active">768</button>
-        <button type="button" data-width="1280">1280</button>
-        <button type="button" data-width="full" title="使用画布可用宽度">全屏</button>
-      </div>
-
-      <div class="toolbar-cluster actions">
-        <button id="undo-button" class="icon-button edit-action" type="button" aria-label="撤销" title="撤销">
+            </div>
+            <div class="edit-history">        <button id="undo-button" class="icon-button edit-action" aria-label="撤销" title="撤销">
           <svg aria-hidden="true"><use href="#wb-undo-2"></use></svg>
         </button>
-        <button id="redo-button" class="icon-button edit-action" type="button" aria-label="重做" title="重做">
+        <button id="redo-button" class="icon-button edit-action" aria-label="重做" title="重做">
           <svg aria-hidden="true"><use href="#wb-redo-2"></use></svg>
         </button>
-        <button id="replace-image-button" class="icon-button edit-action" type="button" aria-label="替换图片" title="替换图片">
+        <button id="replace-image-button" class="icon-button edit-action" aria-label="替换图片" title="替换图片">
           <svg aria-hidden="true"><use href="#wb-image"></use></svg>
         </button>
-        <button id="versions-button" class="edit-action" type="button" title="历史版本">版本</button>
-        <button id="save-button" class="primary save-button edit-action" type="button" aria-label="保存" title="保存">
+            </div>
+          </fieldset>
+          <fieldset><legend>画布视图</legend><div class="view-options">
+        <button id="focus-board-button" title="回到当前页面">回到页面</button>
+        <button id="fit-button" class="fit-button active" aria-pressed="true">适应</button>
+        <select id="canvas-width" aria-label="画板宽度" title="画板宽度">
+          <option value="375">375 px</option><option value="768" selected>768 px</option>
+          <option value="1280">1280 px</option><option value="full">填满画布</option>
+        </select>
+          </div></fieldset>
+          <div hidden>        <button data-width="375">375</button>
+        <button data-width="768" class="active">768</button>
+        <button data-width="1280">1280</button>
+        <button data-width="full" title="使用画布可用宽度">填满</button>
+          </div>
+        </div>
+      </div>
+      <div class="quick-actions">          <button id="context-button" aria-label="将选中元素添加到对话上下文" disabled>
+            <svg aria-hidden="true"><use href="#wb-message-square-plus"></use></svg><span>引用选区</span>
+          </button>
+
+        <button data-mode="preview" class="mode-button" aria-pressed="false">预览</button>
+        <button data-mode="edit" class="mode-button" aria-pressed="true">返回编辑</button>
+        <button id="save-button" class="primary save-button edit-action" aria-label="保存" title="保存">
           <svg aria-hidden="true"><use href="#wb-save"></use></svg>
           <span>保存</span>
         </button>
@@ -149,10 +162,7 @@
       <header class="panel-header">
         <div><strong id="panel-title">添加内容</strong></div>
         <div class="panel-actions">
-          <button id="pin-panel-button" class="icon-button" type="button" aria-label="固定面板" aria-pressed="false" title="固定面板">
-            <svg aria-hidden="true"><use href="#wb-pin"></use></svg>
-          </button>
-          <button id="close-panel-button" class="icon-button" type="button" aria-label="关闭面板" title="关闭面板">
+          <button id="close-panel-button" class="icon-button" aria-label="关闭面板" title="关闭面板">
             <svg aria-hidden="true"><use href="#wb-x"></use></svg>
           </button>
         </div>
@@ -162,17 +172,17 @@
         <div id="blocks-panel"></div>
       </section>
       <section class="panel-content" data-panel-content="layers" hidden>
-        <div class="layer-toolbar"><input id="layer-search" aria-label="搜索图层" placeholder="搜索图层"><button id="token-button" type="button">颜色 Token</button></div>
+        <div class="layer-toolbar"><input id="layer-search" aria-label="搜索图层" placeholder="搜索图层"><button id="token-button">颜色 Token</button></div>
         <div id="token-panel" class="token-panel" hidden></div>
         <div id="layer-tree" class="layer-tree"></div>
       </section>
     </aside>
 
     <aside id="inspector-panel" class="inspector-panel" hidden>
-      <header class="panel-header"><strong>设计</strong><button id="close-inspector-button" class="icon-button" type="button" aria-label="关闭设计面板"><svg aria-hidden="true"><use href="#wb-x"></use></svg></button></header>
+      <header class="panel-header"><strong>设计</strong><button id="close-inspector-button" class="icon-button" aria-label="关闭设计面板"><svg aria-hidden="true"><use href="#wb-x"></use></svg></button></header>
       <section class="panel-content" data-panel-content="styles">
         <p class="section-label">所选元素</p>
-        <section class="font-picker"><label for="font-family-input">字体家族</label><div class="font-input-row"><input id="font-family-input" list="font-options" placeholder="输入字体名称"><button id="font-load-button" type="button">读取本地字体</button></div><datalist id="font-options"></datalist><label id="font-variant-label" hidden>字体样式<select id="font-variant" aria-label="字体样式"></select></label></section>
+        <section class="font-picker"><label for="font-family-input">字体家族</label><div class="font-input-row"><input id="font-family-input" list="font-options" placeholder="输入字体名称"><button id="font-load-button">读取本地字体</button></div><datalist id="font-options"></datalist><label id="font-variant-label" hidden>字体样式<select id="font-variant" aria-label="字体样式"></select></label></section>
         <div id="styles-panel"></div>
         <div id="effects-panel"></div>
         <section id="attributes-panel" class="attributes-panel" hidden>
@@ -180,7 +190,6 @@
           <label>替代文本<input id="alt-input"></label>
           <label>链接地址<input id="href-input"></label>
         </section>
-        <button id="context-button" type="button" title="添加到对话上下文" aria-label="将选中元素添加到对话上下文"><svg aria-hidden="true"><use href="#wb-message-square-plus"></use></svg>添加到对话上下文</button>
       </section>
     </aside>
 
